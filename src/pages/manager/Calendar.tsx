@@ -69,6 +69,7 @@ import {
   attendanceRef
 } from "@/services/firestore";
 import { generateRecurringSlots } from "@/utils/recurringSlots";
+import { validateSessionResidentsForVolunteers } from "@/utils/sessionValidation";
 import { db } from "@/lib/firebase";
 import { doc, updateDoc, deleteDoc, collection, query, where, getDocs } from "firebase/firestore";
 import { addAppointmentToHistory, updateAppointmentStatusInHistory, incrementSessionStats, decrementSessionStats, updateVolunteerAttendanceStats, decrementVolunteerAttendanceStats, removeAppointmentFromHistory, updateAppointmentTimeInHistory, updateAppointmentVolunteerIdsInHistory, updateAppointmentResidentIdsInHistory, incrementHoursOnly, decrementHoursOnly } from '@/services/engagement';
@@ -746,7 +747,12 @@ const ManagerCalendar = () => {
     const isOngoingSession = sessionTiming === 'ongoing';
 
     // Validate that sessions with volunteers must have residents
-    if (!newSlot.externalGroup && selectedVolunteers.length > 0 && (newSlot.residentIds || []).length === 0) {
+    const createResidentValidation = validateSessionResidentsForVolunteers({
+      hasVolunteers: selectedVolunteers.length > 0,
+      hasResidents: (newSlot.residentIds || []).length > 0,
+      isExternalGroup: !!newSlot.externalGroup,
+    });
+    if (!createResidentValidation.ok) {
       toast({
         title: t('messages.missingResident'),
         description: t('messages.missingResidentDescription'),
@@ -1184,9 +1190,14 @@ const ManagerCalendar = () => {
 
     // Check if this is an external group session
     const isExternalGroup = selectedSlot.approvedVolunteers.some(v => v.type === 'external_group');
-    
+
     // Validate that sessions with volunteers must have residents
-    if (!isExternalGroup && selectedSlot.approvedVolunteers.length > 0 && (selectedSlot.residentIds || []).length === 0) {
+    const editResidentValidation = validateSessionResidentsForVolunteers({
+      hasVolunteers: selectedSlot.approvedVolunteers.length > 0,
+      hasResidents: (selectedSlot.residentIds || []).length > 0,
+      isExternalGroup,
+    });
+    if (!editResidentValidation.ok) {
       toast({
         title: t('messages.missingResident'),
         description: t('messages.missingResidentDescription'),
@@ -5469,4 +5480,4 @@ const ManagerCalendar = () => {
   );
 };
 
-export default ManagerCalendar; 
+export default ManagerCalendar;      
