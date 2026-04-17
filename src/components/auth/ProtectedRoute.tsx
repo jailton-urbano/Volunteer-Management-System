@@ -11,24 +11,21 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
   const [userRole, setUserRole] = useState<string | null>(null);
 
   useEffect(() => {
-    // Check localStorage for authentication
+    // Check localStorage for authentication. This is a client-side guard
+    // only — the real security boundary must be enforced in Firestore
+    // Security Rules (see SECURITY.md for details).
     try {
       const role = localStorage.getItem('role');
       const userId = localStorage.getItem('userId');
       const user = localStorage.getItem('user');
-      
-      console.log('ProtectedRoute checking auth:', { role, userId, hasUser: !!user });
-      
+
       if (role && userId && user) {
         setUserRole(role);
         setIsAuthenticated(true);
-        console.log('User authenticated with role:', role);
       } else {
-        console.log('User not authenticated, redirecting to login');
         setIsAuthenticated(false);
       }
-    } catch (error) {
-      console.error('Error checking authentication:', error);
+    } catch {
       setIsAuthenticated(false);
     }
   }, []);
@@ -49,17 +46,14 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
 
   // Redirect to login if not authenticated
   if (!isAuthenticated) {
-    console.log('Redirecting to login - not authenticated');
     return <Navigate to="/login" replace />;
   }
 
   // Check if user role is allowed
   if (userRole && !allowedRoles.includes(userRole)) {
-    console.log('Redirecting to login - role not allowed:', userRole, 'allowed:', allowedRoles);
     return <Navigate to="/login" replace />;
   }
 
-  console.log('ProtectedRoute allowing access for role:', userRole);
   return <>{children}</>;
 };
 

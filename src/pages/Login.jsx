@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { getDocs, query, where } from "firebase/firestore";
+import { getDocs, query, where, doc, updateDoc } from "firebase/firestore";
 import { usersRef } from '@/services/firestore';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -8,7 +8,8 @@ import { Globe } from 'lucide-react';
 import LoadingScreen from '@/components/volunteer/LoadingScreen';
 import { useAppDispatch } from '@/hooks/useAppDispatch';
 import { loginSuccess } from '@/store/slices/authSlice';
-import { createHash } from '@/utils/crypto';
+import { hashPassword, isLegacySha256Hash, verifyPassword } from '@/utils/crypto';
+import { db } from '@/lib/firebase';
 import './styles/Login.css';
 
 export default function LoginPage() {
@@ -102,33 +103,39 @@ export default function LoginPage() {
       const userDoc = querySnapShot.docs[0];
       const userData = userDoc.data();
       const role = userData.role;
-      
+
       if (!userData.isActive) {
         setError(t("error_user_inactive"));
         setLoading(false);
         return;
       }
 
-      // Use the shared crypto utility for consistent hashing across all devices
-
-      // Check password - handle both hashed and plain text passwords
+      // Verify the password against the stored hash. `verifyPassword`
+      // transparently handles both bcrypt hashes (new accounts) and legacy
+      // unsalted SHA-256 digests (old accounts). Any other stored value —
+      // including plaintext or placeholder strings — is rejected.
       const storedPassword = userData.passwordHash;
-      const isHashedPassword = storedPassword.length === 64 && /^[a-f0-9]+$/i.test(storedPassword);
       let passwordMatches = false;
+      try {
+        passwordMatches = await verifyPassword(password, storedPassword);
+      } catch (hashError) {
+        console.error("Password verification error");
+        setError(t("error_login_failed"));
+        setLoading(false);
+        return;
+      }
 
-      if (!isHashedPassword) {
-        // Plain text comparison for old passwords
-        passwordMatches = password === storedPassword;
-      } else {
-        // Hash comparison for new passwords
+      // Opportunistically upgrade legacy SHA-256 hashes to bcrypt on
+      // successful authentication so that the weaker hash is phased out.
+      if (passwordMatches && isLegacySha256Hash(storedPassword)) {
         try {
-          const passwordHash = await createHash(password);
-          passwordMatches = passwordHash === storedPassword;
-        } catch (hashError) {
-          console.error("Hashing error:", hashError);
-          setError(t("error_login_failed"));
-          setLoading(false);
-          return;
+          const upgradedHash = await hashPassword(password);
+          await updateDoc(doc(db, "users", userDoc.id), {
+            passwordHash: upgradedHash,
+          });
+        } catch (upgradeError) {
+          // Failing to upgrade should not block login.
+          console.error("Failed to upgrade legacy password hash");
         }
       }
 

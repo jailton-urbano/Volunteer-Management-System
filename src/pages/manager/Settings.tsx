@@ -30,7 +30,7 @@ import ManagerSidebar from "@/components/manager/ManagerSidebar";
 // Utilities and Helpers
 import { cn } from "@/lib/utils";
 import { validatePassword } from "@/utils/validation";
-import { createHash } from "@/utils/crypto";
+import { hashPassword, verifyPassword } from "@/utils/crypto";
 
 // Firebase
 import { db } from "@/lib/firebase";
@@ -221,16 +221,13 @@ const ManagerSettings = () => {
         throw new Error("No password set for this user");
       }
 
-      // Verify current password
-      const isPlainTextPassword = storedPasswordHash.length < 30;
-      let passwordMatches = false;
-
-      if (isPlainTextPassword) {
-        passwordMatches = passwordForm.currentPassword === storedPasswordHash;
-      } else {
-        const currentPasswordHash = await createHash(passwordForm.currentPassword);
-        passwordMatches = currentPasswordHash === storedPasswordHash;
-      }
+      // Verify the current password against the stored hash. Plaintext
+      // fallback comparisons have been removed — only bcrypt hashes and
+      // legacy unsalted SHA-256 digests are accepted.
+      const passwordMatches = await verifyPassword(
+        passwordForm.currentPassword,
+        storedPasswordHash
+      );
 
       if (!passwordMatches) {
         setPasswordErrors(prev => ({ ...prev, currentPassword: 'passwordSettings.errors.incorrectCurrentPassword' }));
@@ -242,8 +239,8 @@ const ManagerSettings = () => {
         return;
       }
 
-      // Hash new password
-      const newPasswordHash = await createHash(passwordForm.newPassword);
+      // Hash the new password using bcrypt (salted, tunable work factor).
+      const newPasswordHash = await hashPassword(passwordForm.newPassword);
 
       // Update password in Firestore
       const userRef = doc(db, "users", userDoc.id);
@@ -669,4 +666,4 @@ const ManagerSettings = () => {
   );
 };
 
-export default ManagerSettings; 
+export default ManagerSettings;      
