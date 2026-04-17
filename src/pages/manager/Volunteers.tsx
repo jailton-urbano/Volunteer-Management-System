@@ -43,7 +43,7 @@ import { useLanguage } from "@/contexts/LanguageContext";
 // Utilities
 import { cn } from "@/lib/utils";
 import { validatePhoneNumber, getPhoneNumberError, formatPhoneNumber, validateUsername, validatePassword } from "@/utils/validation";
-import { createHash } from "@/utils/crypto";
+import { hashPassword } from "@/utils/crypto";
 
 // Full name validation functions
 const validateFullName = (name: string): boolean => {
@@ -888,8 +888,10 @@ const ManagerVolunteers = () => {
       // Generate unique username
       const username = await generateVolunteerUsername();
 
-      // Hash the default password
-      const hashedPassword = await createHash("Welcome123!");
+      // Hash the default password with bcrypt (salted, per-password cost). The
+      // default password itself is still documented as "Welcome123!" — every
+      // new volunteer MUST change it on first login.
+      const hashedPassword = await hashPassword("Welcome123!");
 
       // 1. Create the user first
       const newUser: Omit<FirestoreUser, 'id'> = {
@@ -1043,8 +1045,8 @@ const ManagerVolunteers = () => {
 
         // Only update password if a new one is provided
         if (editedPassword.trim()) {
-          // Hash the new password before updating
-          const hashedPassword = await createHash(editedPassword);
+          // Hash the new password with bcrypt (salted, tunable work factor).
+          const hashedPassword = await hashPassword(editedPassword);
           userUpdateData.passwordHash = hashedPassword;
         }
 
@@ -1265,8 +1267,9 @@ const ManagerVolunteers = () => {
             // Generate unique username
             const username = await generateVolunteerUsername();
 
-            // Hash the default password
-            const hashedPassword = await createHash("Welcome123!");
+            // Hash the default password with bcrypt. Imported volunteers MUST
+            // rotate this default password on first login.
+            const hashedPassword = await hashPassword("Welcome123!");
 
             // Create user account first
             const newUser: Omit<FirestoreUser, 'id'> = {
@@ -3416,4 +3419,4 @@ const ManagerVolunteers = () => {
   );
 };
 
-export default ManagerVolunteers; 
+export default ManagerVolunteers;        

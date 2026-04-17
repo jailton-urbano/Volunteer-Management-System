@@ -1,9 +1,28 @@
 /**
- * Universal SHA-256 hashing function that works on all devices
- * Falls back to pure JavaScript implementation when crypto.subtle is not available
+ * Password hashing utilities.
+ *
+ * The application stores password hashes in the `users` Firestore collection.
+ * Historically those hashes were unsalted SHA-256 digests (64 hex chars) which
+ * are trivially broken by rainbow tables. New hashes are generated with bcrypt
+ * (via `bcryptjs`), which includes a per-password salt and a tunable work
+ * factor. The `verifyPassword` helper transparently handles both formats so
+ * existing accounts keep working, and callers can opportunistically rehash
+ * legacy digests to bcrypt after a successful login.
+ *
+ * Importantly, we do NOT accept any "plaintext fallback" comparison — a stored
+ * value that is neither a bcrypt hash nor a 64-char SHA-256 digest is treated
+ * as invalid and rejected.
  */
 
-// Pure JavaScript SHA-256 implementation
+import bcrypt from 'bcryptjs';
+
+const BCRYPT_ROUNDS = 10;
+const SHA256_HEX_LENGTH = 64;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+const BCRYPT_PREFIX_RE = /^\$2[aby]\$/;
+
+// Pure JavaScript SHA-256 implementation (kept only for verifying legacy
+// hashes on browsers that do not expose crypto.subtle).
 function rightRotate(value: number, amount: number): number {
   return (value >>> amount) | (value << (32 - amount));
 }
@@ -97,25 +116,92 @@ function sha256Hash(message: string): string {
 }
 
 /**
- * Creates a SHA-256 hash of the given password
- * Uses crypto.subtle when available, falls back to pure JavaScript implementation
- * @param password - The password to hash
- * @returns Promise<string> - The SHA-256 hash as a hexadecimal string
+ * Computes an unsalted SHA-256 hex digest of the given string, using
+ * crypto.subtle when available and falling back to a pure-JS implementation
+ * on browsers that do not support it. This is only used to verify legacy
+ * password hashes created before bcrypt was adopted — do NOT use it for new
+ * password hashes.
  */
-export const createHash = async (password: string): Promise<string> => {
-  // First try crypto.subtle (works on desktop and modern mobile browsers)
+const sha256Hex = async (password: string): Promise<string> => {
   try {
-    if (crypto && crypto.subtle && crypto.subtle.digest) {
+    if (typeof crypto !== 'undefined' && crypto.subtle && crypto.subtle.digest) {
       const msgUint8 = new TextEncoder().encode(password);
       const hashBuffer = await crypto.subtle.digest('SHA-256', msgUint8);
       const hashArray = Array.from(new Uint8Array(hashBuffer));
-      const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-      return hashHex;
+      return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
     }
-  } catch (error) {
-    console.warn('crypto.subtle failed, using JavaScript fallback:', error);
+  } catch {
+    // Fall through to pure-JS implementation below.
   }
-  
-  // Fallback to pure JavaScript SHA-256 implementation (works on all devices including Samsung browser)
   return sha256Hash(password);
+};
+
+/** Returns true if `stored` looks like a bcrypt hash (starts with $2a/$2b/$2y$). */
+export const isBcryptHash = (stored: string | null | undefined): boolean => {
+  return typeof stored === 'string' && BCRYPT_PREFIX_RE.test(stored);
+};
+
+/**
+ * Returns true if `stored` looks like a legacy unsalted SHA-256 digest
+ * (exactly 64 hexadecimal characters). These should be transparently
+ * upgraded to bcrypt the next time the user successfully authenticates.
+ */
+export const isLegacySha256Hash = (stored: string | null | undefined): boolean => {
+  return typeof stored === 'string' && stored.length === SHA256_HEX_LENGTH && SHA256_HEX_RE.test(stored);
+};
+
+/**
+ * Hash a password using bcrypt (with a per-password salt and a tunable work
+ * factor). This is the only function callers should use when generating new
+ * password hashes.
+ */
+export const hashPassword = async (password: string): Promise<string> => {
+  if (typeof password !== 'string' || password.length === 0) {
+    throw new Error('Password must be a non-empty string');
+  }
+  return bcrypt.hash(password, BCRYPT_ROUNDS);
+};
+
+/**
+ * Verify a password against a stored hash. Supports bcrypt hashes and legacy
+ * unsalted SHA-256 digests (for backward compatibility with old accounts).
+ *
+ * Any other stored value — including plaintext passwords or placeholder
+ * strings — is rejected. This closes a pre-existing vulnerability where
+ * non-hashed stored values were accepted via a "plaintext fallback" path.
+ */
+export const verifyPassword = async (
+  password: string,
+  storedHash: string | null | undefined
+): Promise<boolean> => {
+  if (typeof password !== 'string' || password.length === 0) {
+    return false;
+  }
+  if (typeof storedHash !== 'string' || storedHash.length === 0) {
+    return false;
+  }
+
+  if (isBcryptHash(storedHash)) {
+    try {
+      return await bcrypt.compare(password, storedHash);
+    } catch {
+      return false;
+    }
+  }
+
+  if (isLegacySha256Hash(storedHash)) {
+    const computed = await sha256Hex(password);
+    return computed.toLowerCase() === storedHash.toLowerCase();
+  }
+
+  return false;
+};
+
+/**
+ * @deprecated Use `hashPassword` for new password hashes and `verifyPassword`
+ * for verification. Retained only to avoid breaking any remaining callers;
+ * it computes an unsalted SHA-256 digest and is unsafe for password storage.
+ */
+export const createHash = async (password: string): Promise<string> => {
+  return sha256Hex(password);
 };

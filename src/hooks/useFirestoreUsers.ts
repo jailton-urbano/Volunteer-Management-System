@@ -37,7 +37,9 @@ export function useUsers(): UseUsersResult {
           id: doc.id,
           ...doc.data() as User // Cast data to User type
         }));
-        console.log('Loaded users:', data);
+        // NOTE: Do NOT log `data` here — it contains passwordHash values and
+        // any other sensitive user fields. Logging them would expose every
+        // stored credential hash to the browser console.
         setUsers(data);
         setLoading(false);
       },
@@ -66,20 +68,25 @@ export function useAddUser(): UseUserMutationResult & { addUser: (user: Omit<Use
     setLoading(true);
     setError(null);
     try {
-      // In a real application, you would hash the password before storing
-      // For now, we'll store it as is or generate a placeholder if not provided
+      // Refuse to create a user without a real password hash. Callers are
+      // responsible for producing a bcrypt hash via `hashPassword` before
+      // invoking this hook — we previously defaulted missing values to the
+      // literal string 'placeholder-hash', which meant any row created this
+      // way accepted the plaintext password "placeholder-hash" at login.
+      if (!user.passwordHash || typeof user.passwordHash !== 'string') {
+        throw new Error('passwordHash is required when creating a user');
+      }
       const userToAdd = {
         ...user,
-        // Ensure required fields have default values or are handled
-        username: user.username || '', // Assuming username is required
-        passwordHash: user.passwordHash || 'placeholder-hash', // Use a placeholder or generate one
+        username: user.username || '',
+        passwordHash: user.passwordHash,
         fullName: user.fullName || '',
-        role: user.role || 'volunteer', // Default to volunteer role
+        role: user.role || 'volunteer',
         isActive: user.isActive === undefined ? true : user.isActive,
         createdAt: user.createdAt || Timestamp.now(),
-      } as Omit<User, 'id'>; // Explicitly cast to Omit<User, 'id'>
+      } as Omit<User, 'id'>;
       const docRef = await addDoc(usersRef, userToAdd);
-      return docRef as DocumentReference<User>; // Cast the return type to DocumentReference<User>
+      return docRef as DocumentReference<User>;
     } catch (err) {
       setError(err as Error);
       throw err; // Re-throw the error to be caught by the caller
@@ -136,4 +143,4 @@ export function useDeleteUser(): UseUserMutationResult & { deleteUser: (id: stri
   };
 
   return { deleteUser, loading, error };
-} 
+}    
